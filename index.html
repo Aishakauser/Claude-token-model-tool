@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Token Counter &amp; Model Suggestor</title>
+<style>
+  :root{
+    --bg:#0f0f13; --card:#1a1a21; --card2:#22222b; --border:#2e2e3a;
+    --text:#e8e6e0; --muted:#9a97a3; --accent:#d97757; --accent2:#7c9cf5;
+    --green:#5fb87a; --yellow:#e3c05c; --red:#e06c5c;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;padding:24px;max-width:1100px;margin:0 auto}
+  h1{font-size:1.5rem;margin-bottom:4px}
+  .sub{color:var(--muted);font-size:.85rem;margin-bottom:20px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .card h2{font-size:1rem;margin-bottom:12px;color:var(--accent)}
+  textarea{width:100%;min-height:180px;background:var(--card2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:12px;font-size:.9rem;resize:vertical;font-family:inherit}
+  textarea:focus{outline:1px solid var(--accent)}
+  .stats{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+  .stat{background:var(--card2);border-radius:8px;padding:10px 14px;flex:1;min-width:110px}
+  .stat .v{font-size:1.3rem;font-weight:700}
+  .stat .l{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .row{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+  label{font-size:.8rem;color:var(--muted)}
+  input[type=range]{flex:1;accent-color:var(--accent)}
+  input[type=number],select{background:var(--card2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:.85rem}
+  table{width:100%;border-collapse:collapse;font-size:.85rem;margin-top:8px}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;padding:8px 6px;border-bottom:1px solid var(--border)}
+  td{padding:9px 6px;border-bottom:1px solid var(--border)}
+  tr:last-child td{border-bottom:none}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.68rem;font-weight:700}
+  .b-best{background:rgba(95,184,122,.18);color:var(--green)}
+  .b-good{background:rgba(124,156,245,.18);color:var(--accent2)}
+  .b-ok{background:rgba(154,151,163,.15);color:var(--muted)}
+  .b-over{background:rgba(224,108,92,.18);color:var(--red)}
+  .rec{background:var(--card2);border-left:3px solid var(--green);border-radius:8px;padding:12px 14px;margin-top:12px;font-size:.88rem}
+  .rec b{color:var(--green)}
+  .why{color:var(--muted);font-size:.8rem;margin-top:4px}
+  .bar-wrap{background:var(--card2);border-radius:999px;height:8px;overflow:hidden;margin-top:4px}
+  .bar{height:100%;border-radius:999px;transition:width .3s}
+  .budget-row{display:grid;grid-template-columns:1fr 90px 1fr 60px;gap:8px;align-items:center;margin-bottom:10px;font-size:.82rem}
+  .budget-row .name{font-weight:600}
+  .pct{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);font-size:.75rem}
+  button{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:.82rem;font-weight:600;cursor:pointer}
+  button:hover{opacity:.9}
+  button.ghost{background:transparent;border:1px solid var(--border);color:var(--muted)}
+  .small{font-size:.72rem;color:var(--muted);margin-top:10px}
+  .full{grid-column:1/-1}
+</style>
+</head>
+<body>
+<h1>Claude Token Counter &amp; Model Suggestor</h1>
+<div class="sub">Pricing &amp; specs current as of July 2026 (platform.claude.com). Token counts are estimates — the API's count-tokens endpoint is the source of truth.</div>
+
+<div class="grid">
+  <!-- PROMPT INPUT -->
+  <div class="card">
+    <h2>1 · Paste your prompt / task</h2>
+    <textarea id="prompt" placeholder="Paste the prompt or describe the task you'd give Claude..."></textarea>
+    <div class="stats">
+      <div class="stat"><div class="v" id="chars">0</div><div class="l">Characters</div></div>
+      <div class="stat"><div class="v" id="words">0</div><div class="l">Words</div></div>
+      <div class="stat"><div class="v" id="tokOld">0</div><div class="l">Tokens (Sonnet 4.6 / Haiku)</div></div>
+      <div class="stat"><div class="v" id="tokNew">0</div><div class="l">Tokens (Fable / Opus 4.8 / Sonnet 5)</div></div>
+    </div>
+    <div class="row">
+      <label>Expected output length:</label>
+      <select id="outLen">
+        <option value="300">Short answer (~300 tok)</option>
+        <option value="1000" selected>Medium (~1,000 tok)</option>
+        <option value="4000">Long / document (~4,000 tok)</option>
+        <option value="16000">Very long / code project (~16,000 tok)</option>
+      </select>
+    </div>
+    <div class="small">Estimation: ~3.9 chars/token (English prose) and ~3.4 chars/token (code) for the older tokenizer; the newer tokenizer (Opus 4.7+, Sonnet 5, Fable 5) produces ~30% more tokens. Code is auto-detected.</div>
+    <div class="row" style="margin-top:14px">
+      <input type="password" id="apiKey" placeholder="Anthropic API key (optional, for exact counts)" style="flex:1;background:var(--card2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:7px 10px;font-size:.82rem">
+      <button onclick="exactCount()" id="exactBtn">Exact count</button>
+      <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="saveKey"> remember key</label>
+    </div>
+    <div class="small" id="exactStatus">API key mode uses the free <code>count_tokens</code> endpoint — no paid tokens consumed. Key stays in your browser only.</div>
+  </div>
+
+  <!-- RECOMMENDATION -->
+  <div class="card">
+    <h2>2 · Model suggestion</h2>
+    <div id="taskType" class="small" style="margin-top:0"></div>
+    <div class="rec" id="recBox">Paste a prompt to get a recommendation.</div>
+    <table id="modelTable">
+      <thead><tr><th>Model</th><th>Fit</th><th>Est. cost / run</th><th>Context used</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="small">Cost = input tokens × input rate + expected output × output rate (standard API pricing; Batch API is 50% off).</div>
+  </div>
+
+  <!-- USAGE TRACKER -->
+  <div class="card full">
+    <h2>3 · Estimated capacity remaining (manual tracking)</h2>
+    <div class="small" style="margin:0 0 12px">Anthropic doesn't expose a live "tokens left" API for Claude.ai subscriptions, so this is a self-tracked weekly budget. Set a weekly token budget per model, log usage after sessions, and it persists in your browser. Resets can be done manually each week.</div>
+    <div id="budgets"></div>
+    <div class="row">
+      <select id="logModel"></select>
+      <input type="number" id="logTokens" placeholder="Tokens used" min="0" style="width:130px">
+      <button onclick="logUsage()">Log usage</button>
+      <button class="ghost" onclick="addCurrentEstimate()">Log current prompt estimate</button>
+      <button class="ghost" onclick="resetWeek()">Reset week</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODELS = [
+  {id:"fable-5",   name:"Claude Fable 5",  inP:10, outP:50, ctx:1000000, tokenizer:"new", tier:5,
+   strengths:["frontier","deep-reasoning","research","complex-code","agentic"]},
+  {id:"opus-4-8",  name:"Claude Opus 4.8", inP:5,  outP:25, ctx:1000000, tokenizer:"new", tier:4,
+   strengths:["deep-reasoning","complex-code","agentic","analysis","writing"]},
+  {id:"sonnet-5",  name:"Claude Sonnet 5", inP:2,  outP:10, ctx:1000000, tokenizer:"new", tier:3,
+   strengths:["code","analysis","writing","general","agentic"], note:"intro pricing → $3/$15 from Sep 1, 2026"},
+  {id:"sonnet-4-6",name:"Claude Sonnet 4.6",inP:3, outP:15, ctx:1000000, tokenizer:"old", tier:3,
+   strengths:["code","analysis","writing","general"]},
+  {id:"haiku-4-5", name:"Claude Haiku 4.5",inP:1,  outP:5,  ctx:200000,  tokenizer:"old", tier:1,
+   strengths:["simple","extraction","classification","summarization","speed"]},
+];
+
+const DEFAULT_BUDGETS = {"fable-5":300000,"opus-4-8":800000,"sonnet-5":2500000,"sonnet-4-6":2500000,"haiku-4-5":6000000};
+
+// ---------- token estimation ----------
+function looksLikeCode(t){
+  const sig = (t.match(/[{}();=<>\[\]]|=>|def |function |import |const |class /g)||[]).length;
+  return sig / Math.max(t.split(/\s+/).length,1) > 0.25;
+}
+let exact = null; // {old, nw, text} — set by exactCount(), invalidated when prompt changes
+function estimateTokens(t){
+  if(!t) return {old:0, nw:0};
+  if(exact && exact.text === t) return {old: exact.old, nw: exact.nw};
+  const cpt = looksLikeCode(t) ? 3.4 : 3.9;
+  const old = Math.ceil(t.length / cpt);
+  return {old, nw: Math.ceil(old * 1.3)};
+}
+
+// ---------- exact counting via API (free count_tokens endpoint) ----------
+async function countFor(model, text, key){
+  const r = await fetch("https://api.anthropic.com/v1/messages/count_tokens", {
+    method:"POST",
+    headers:{
+      "content-type":"application/json",
+      "x-api-key": key,
+      "anthropic-version":"2023-06-01",
+      "anthropic-dangerous-direct-browser-access":"true"
+    },
+    body: JSON.stringify({model, messages:[{role:"user", content:text}]})
+  });
+  if(!r.ok){ const e = await r.json().catch(()=>({})); throw new Error(e.error?.message || r.status); }
+  return (await r.json()).input_tokens;
+}
+async function exactCount(){
+  const text = $("prompt").value, key = $("apiKey").value.trim();
+  const st = $("exactStatus");
+  if(!text.trim()){ st.textContent = "Paste a prompt first."; return; }
+  if(!key){ st.textContent = "Enter your API key (from platform.claude.com → API keys)."; return; }
+  if($("saveKey").checked) localStorage.setItem("claude-api-key", key);
+  $("exactBtn").disabled = true; st.textContent = "Counting…";
+  try{
+    // one old-tokenizer model + one new-tokenizer model
+    const [old, nw] = await Promise.all([
+      countFor("claude-sonnet-4-6", text, key),
+      countFor("claude-sonnet-5", text, key)
+    ]);
+    exact = {old, nw, text};
+    st.textContent = "✓ Exact counts from API (Sonnet 4.6 = older tokenizer, Sonnet 5 = newer tokenizer).";
+    update();
+  }catch(err){
+    st.textContent = "API error: " + err.message + " — falling back to estimates.";
+  }finally{
+    $("exactBtn").disabled = false;
+  }
+}
+
+// ---------- task classification ----------
+function classifyTask(t){
+  const l = t.toLowerCase();
+  const has = (...ws)=>ws.some(w=>l.includes(w));
+  if(has("prove","theorem","novel research","phd","frontier","hardest")) return {type:"Frontier reasoning / research", need:5};
+  if(has("architect","refactor","debug","multi-step","agent","pipeline","strategy","tradeoff","trade-off","analyze deeply","root cause")) return {type:"Complex reasoning / engineering", need:4};
+  if(has("summarize","summary","tl;dr","key points","extract","classify","categorize","translate","list the","pull out")) return {type:"Summarization / extraction", need:1};
+  if(has("write code","function","script","implement","fix this bug","sql","regex","api")) return {type:"Coding", need:3};
+  if(has("essay","article","blog","report","draft","email","rewrite","story")) return {type:"Writing / drafting", need:3};
+  if(t.length < 200) return {type:"Short / general query", need:1};
+  return {type:"General task", need:3};
+}
+
+// ---------- render ----------
+const $ = id=>document.getElementById(id);
+function fmt(n){return n.toLocaleString("en-US")}
+function money(n){return n<0.01 ? "$"+n.toFixed(4) : "$"+n.toFixed(3)}
+
+function update(){
+  const t = $("prompt").value;
+  const est = estimateTokens(t);
+  const outTok = +$("outLen").value;
+  $("chars").textContent = fmt(t.length);
+  $("words").textContent = fmt(t.trim()? t.trim().split(/\s+/).length : 0);
+  $("tokOld").textContent = fmt(est.old);
+  $("tokNew").textContent = fmt(est.nw);
+
+  const cls = t.trim()? classifyTask(t) : null;
+  $("taskType").textContent = cls ? "Detected task type: " + cls.type : "";
+
+  const tbody = $("modelTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  let best=null, cheapestFit=null;
+
+  MODELS.forEach(m=>{
+    const inTok = m.tokenizer==="new" ? est.nw : est.old;
+    const outAdj = m.tokenizer==="new" ? Math.ceil(outTok*1.3) : outTok;
+    const cost = inTok*m.inP/1e6 + outAdj*m.outP/1e6;
+    const ctxPct = inTok/m.ctx*100;
+    const over = inTok + outAdj > m.ctx;
+    let fit="b-ok", fitTxt="OK";
+    if(cls){
+      if(over){fit="b-over";fitTxt="Won't fit"}
+      else if(m.tier >= cls.need && m.tier <= cls.need+1){fit="b-best";fitTxt="Best fit"}
+      else if(m.tier > cls.need+1){fit="b-good";fitTxt="Overkill"}
+      else {fit="b-over";fitTxt="Underpowered"}
+      if(fitTxt==="Best fit" && (!cheapestFit || cost < cheapestFit.cost)) cheapestFit={m,cost};
+    }
+    tbody.insertAdjacentHTML("beforeend",
+      `<tr><td><b>${m.name}</b>${m.note?`<div class="small" style="margin-top:2px">${m.note}</div>`:""}</td>
+       <td><span class="badge ${fit}">${fitTxt}</span></td>
+       <td>${t?money(cost):"—"}</td>
+       <td>${t?ctxPct.toFixed(ctxPct<1?2:1)+"%":"—"}</td></tr>`);
+  });
+
+  if(cls && cheapestFit){
+    const alt = MODELS.find(m=>m.tier===cheapestFit.m.tier+1 || (cheapestFit.m.tier>=4 && m.tier===5));
+    $("recBox").innerHTML = `<b>Recommended: ${cheapestFit.m.name}</b> — ${money(cheapestFit.cost)}/run
+      <div class="why">${cls.type}. Cheapest model that fully matches the required capability tier.${alt&&alt.id!==cheapestFit.m.id?` If quality falls short, step up to ${alt.name}.`:""}</div>`;
+  } else if(t.trim()){
+    $("recBox").innerHTML = `<b>No clean fit</b><div class="why">Prompt may exceed context on suitable models — consider chunking, or use a 1M-context model.</div>`;
+  } else {
+    $("recBox").textContent = "Paste a prompt to get a recommendation.";
+  }
+}
+
+// ---------- usage tracking ----------
+function getStore(){
+  try{return JSON.parse(localStorage.getItem("claude-usage")||"null")}catch(e){return null}
+}
+function saveStore(s){localStorage.setItem("claude-usage",JSON.stringify(s))}
+function initStore(){
+  let s = getStore();
+  if(!s){s={budgets:{...DEFAULT_BUDGETS},used:{},weekStart:new Date().toISOString().slice(0,10)};saveStore(s)}
+  return s;
+}
+function renderBudgets(){
+  const s = initStore();
+  const box = $("budgets"); box.innerHTML="";
+  MODELS.forEach(m=>{
+    const used = s.used[m.id]||0, bud = s.budgets[m.id]||DEFAULT_BUDGETS[m.id];
+    const pct = Math.min(used/bud*100,100);
+    const color = pct<60?"var(--green)":pct<85?"var(--yellow)":"var(--red)";
+    box.insertAdjacentHTML("beforeend",
+      `<div class="budget-row">
+        <span class="name">${m.name}</span>
+        <input type="number" value="${bud}" min="0" title="Weekly budget (tokens)" onchange="setBudget('${m.id}',this.value)">
+        <div><div class="bar-wrap"><div class="bar" style="width:${pct}%;background:${color}"></div></div></div>
+        <span class="pct">${fmt(Math.max(bud-used,0))} left</span>
+      </div>`);
+  });
+  const sel = $("logModel");
+  if(!sel.options.length) MODELS.forEach(m=>sel.insertAdjacentHTML("beforeend",`<option value="${m.id}">${m.name}</option>`));
+}
+function setBudget(id,v){const s=initStore();s.budgets[id]=+v||0;saveStore(s);renderBudgets()}
+function logUsage(){
+  const s=initStore(); const id=$("logModel").value; const v=+$("logTokens").value||0;
+  s.used[id]=(s.used[id]||0)+v; saveStore(s); $("logTokens").value=""; renderBudgets();
+}
+function addCurrentEstimate(){
+  const s=initStore(); const id=$("logModel").value;
+  const m=MODELS.find(x=>x.id===id);
+  const est=estimateTokens($("prompt").value);
+  const inTok=m.tokenizer==="new"?est.nw:est.old;
+  const outTok=+$("outLen").value*(m.tokenizer==="new"?1.3:1);
+  s.used[id]=(s.used[id]||0)+inTok+Math.ceil(outTok); saveStore(s); renderBudgets();
+}
+function resetWeek(){
+  const s=initStore(); s.used={}; s.weekStart=new Date().toISOString().slice(0,10); saveStore(s); renderBudgets();
+}
+
+const savedKey = localStorage.getItem("claude-api-key");
+if(savedKey){ $("apiKey").value = savedKey; $("saveKey").checked = true; }
+$("prompt").addEventListener("input",update);
+$("outLen").addEventListener("change",update);
+renderBudgets(); update();
+</script>
+</body>
+</html>
